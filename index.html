@@ -49,6 +49,9 @@ input:focus,textarea:focus,select:focus{border-color:var(--ink);outline:none}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{border:1.5px solid var(--line);background:var(--bg);border-radius:999px;padding:6px 14px;min-height:40px;font-weight:600;font-size:15px}
 .chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.chip.add{border-style:dashed;color:var(--mute)}
+.newg{display:flex;gap:6px;align-items:center}
+.newg input{width:13em;min-height:40px;padding:6px 14px;border-radius:999px}
 .grp{display:grid;gap:6px}
 .grp>span{font-size:14px;color:var(--mute);font-weight:600}
 .btn{border:0;border-radius:8px;padding:10px 18px;min-height:44px;font-weight:600;background:var(--soft)}
@@ -494,7 +497,7 @@ if (!draft.date) draft.date = todayNY();
 const saveDraft = () => { store.set('draft', draft); $('#draftNote').textContent = draft.raw ? 'Draft kept on this device' : '' };
 function chipRow(el, items, val, on){
   el.innerHTML = items.map(([v, t]) => '<button type="button" class="chip" data-v="' + esc(v) + '" aria-pressed="' + (v === val) + '">' + esc(t) + '</button>').join('');
-  el.onclick = e => { const b = e.target.closest('.chip'); if (!b) return; const v = b.dataset.v; on(v === val && v !== '' ? '' : v) };
+  el.onclick = e => { const b = e.target.closest('.chip'); if (!b || b.dataset.v === undefined) return; const v = b.dataset.v; on(v === val && v !== '' ? '' : v) };
 }
 function renderChips(){
   const gyms = (cfg.gyms || '').split('\n').map(s => s.trim()).filter(Boolean);
@@ -502,7 +505,32 @@ function renderChips(){
   chipRow($('#sess'), SESSIONS, draft.label, v => { draft.label = v; renderChips(); refresh() });
   chipRow($('#gyms'), gyms.map(g => [g, g]), draft.gym, v => { draft.gym = v; renderChips(); refresh() });
   chipRow($('#kinds'), KINDS.map(k => [k, k]), draft.kind, v => { draft.kind = v; renderChips(); refresh() });
-  if (!gyms.length) $('#gyms').innerHTML = '<span class="hint">Add gyms in Settings</span>';
+  // always offer a way to type a new place
+  $('#gyms').insertAdjacentHTML('beforeend', addingGym
+    ? '<span class="newg"><input type="text" id="newGym" placeholder="New place" aria-label="New place" autocomplete="off" enterkeyhint="done">' +
+      '<button type="button" class="chip" id="newGymOk">Add</button><button type="button" class="link" id="newGymX">Cancel</button></span>'
+    : '<button type="button" class="chip add" id="newGymBtn">+ New place</button>');
+  if (addingGym){
+    const inp = $('#newGym'); inp.focus();
+    const done = () => addGym(inp.value);
+    $('#newGymOk').onclick = done;
+    $('#newGymX').onclick = () => { addingGym = false; renderChips() };
+    inp.onkeydown = e => { if (e.key === 'Enter'){ e.preventDefault(); done() } if (e.key === 'Escape'){ addingGym = false; renderChips() } };
+  } else $('#newGymBtn').onclick = () => { addingGym = true; renderChips() };
+}
+let addingGym = false;
+// a typed place is selected now and kept as a quick pick for next time
+function addGym(name){
+  name = name.replace(/\s+/g, ' ').trim().replace(/\.+$/, '');
+  if (name === name.toLowerCase()) name = name.replace(/(^|\s)(\S)/g, (m, sp, c) => sp + c.toUpperCase());
+  addingGym = false;
+  if (name){
+    const list = (cfg.gyms || '').split('\n').map(x => x.trim()).filter(Boolean);
+    const hit = list.find(x => x.toLowerCase() === name.toLowerCase());
+    if (!hit){ list.push(name); cfg.gyms = list.join('\n'); saveCfg(); $('#sGyms').value = cfg.gyms }
+    draft.gym = hit || name;
+  }
+  renderChips(); refresh();
 }
 let mode = 'prev';
 function refresh(){

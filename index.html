@@ -506,7 +506,21 @@ const GYMS = 'Gyms.md';
 const gymsPath = () => cfg.folder + '/' + GYMS;
 const parseGyms = t => t.split('\n').map(l => l.match(/^\s*[-*] (.+?)(?:\s+[—–-]\s+.*)?\s*$/)).filter(Boolean).map(m => m[1].trim());
 const vaultGyms = () => cache[gymsPath()] ? parseGyms(cache[gymsPath()].text) : null;
-const gymList = () => vaultGyms() || (cfg.gyms || '').split('\n').map(s => s.trim()).filter(Boolean);
+// quick picks, most recently trained first (places never logged keep their list order, at the end)
+function gymList(){
+  const names = vaultGyms() || (cfg.gyms || '').split('\n').map(s => s.trim()).filter(Boolean);
+  const last = {};
+  for (const e of logs()){                       // newest first
+    for (const p of e.body.split(/\n\s*\n/)){
+      const t = p.trim().toLowerCase();
+      if (!t || /^[-*\t]/.test(t)) continue;
+      const n = names.find(n => !(n in last) && t.startsWith(n.toLowerCase()) && /^($|[.,!?\s])/.test(t.slice(n.length)));
+      if (n) last[n] = e.date;
+    }
+    if (Object.keys(last).length === names.length) break;
+  }
+  return names.map((n, i) => [n, last[n] || '', i]).sort((a, b) => b[1].localeCompare(a[1]) || a[2] - b[2]).map(x => x[0]);
+}
 // add a new place to the vault's list, under its last bullet
 function withGym(text, name){
   if (parseGyms(text).some(g => g.toLowerCase() === name.toLowerCase())) return null;

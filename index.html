@@ -257,7 +257,8 @@ open mat w/ my partner. drilled under hook dlr, height difference changed things
       <label class="f">Branch<input type="text" id="sBranch"></label>
       <label class="f">Folder<input type="text" id="sFolder"></label>
     </div>
-    <label class="f">Gyms (one per line, shown as quick picks)<textarea id="sGyms"></textarea></label>
+    <p class="note" id="gymsVault" hidden></p>
+    <label class="f" id="gymsLocal">Gyms (one per line, shown as quick picks)<textarea id="sGyms"></textarea></label>
     <label class="f">Term fixes (one per line, <code>rough = clean</code>, whole words, any case)<textarea id="sTerms"></textarea></label>
     <div class="actions">
       <button class="btn pri" type="submit">Save and sync</button>
@@ -443,6 +444,7 @@ let lastSync = store.get('lastSync', 0);
 function parseAll(){
   entries = [];
   for (const [path, {text}] of Object.entries(cache)){
+    if (path.endsWith('/' + GYMS)) continue;
     const drill = /Drilling Log\.md$/.test(path);
     let cur = null;
     const push = () => { if (cur){ cur.body = cur.lines.join('\n').trim(); delete cur.lines; entries.push(cur) } };
@@ -474,7 +476,7 @@ async function sync(full){
   setSync('Syncing…');
   if (full) cache = {};
   const list = await gh(R() + '/contents/' + enc(cfg.folder) + '?ref=' + encodeURIComponent(cfg.branch));
-  const want = list.filter(f => f.type === 'file' && (/^Training Log \d{4}\.md$/.test(f.name) || f.name === 'Drilling Log.md'));
+  const want = list.filter(f => f.type === 'file' && (/^Training Log \d{4}\.md$/.test(f.name) || f.name === 'Drilling Log.md' || f.name === GYMS));
   const next = {};
   await Promise.all(want.map(async f => {
     next[f.path] = cache[f.path] && cache[f.path].sha === f.sha ? cache[f.path]
@@ -483,7 +485,8 @@ async function sync(full){
   cache = next; store.set('cache', cache);
   lastSync = Date.now(); store.set('lastSync', lastSync);
   parseAll();
-  if (!cfg.gyms){ cfg.gyms = detectGyms().join('\n'); saveCfg(); fillSettings() }
+  if (!cfg.gyms && !vaultGyms()){ cfg.gyms = detectGyms().join('\n'); saveCfg() }
+  fillSettings();
   setSync(); renderChips(); route();
 }
 function setSync(t){
@@ -499,8 +502,21 @@ function chipRow(el, items, val, on){
   el.innerHTML = items.map(([v, t]) => '<button type="button" class="chip" data-v="' + esc(v) + '" aria-pressed="' + (v === val) + '">' + esc(t) + '</button>').join('');
   el.onclick = e => { const b = e.target.closest('.chip'); if (!b || b.dataset.v === undefined) return; const v = b.dataset.v; on(v === val && v !== '' ? '' : v) };
 }
+const GYMS = 'Gyms.md';
+const gymsPath = () => cfg.folder + '/' + GYMS;
+const parseGyms = t => t.split('\n').map(l => l.match(/^\s*[-*] (.+?)(?:\s+[—–-]\s+.*)?\s*$/)).filter(Boolean).map(m => m[1].trim());
+const vaultGyms = () => cache[gymsPath()] ? parseGyms(cache[gymsPath()].text) : null;
+const gymList = () => vaultGyms() || (cfg.gyms || '').split('\n').map(s => s.trim()).filter(Boolean);
+// add a new place to the vault's list, under its last bullet
+function withGym(text, name){
+  if (parseGyms(text).some(g => g.toLowerCase() === name.toLowerCase())) return null;
+  const L = text.replace(/\s*$/, '').split('\n');
+  let i = -1; L.forEach((l, k) => { if (/^\s*[-*] /.test(l)) i = k });
+  L.splice(i >= 0 ? i + 1 : L.length, 0, '- ' + name);
+  return L.join('\n') + '\n';
+}
 function renderChips(){
-  const gyms = (cfg.gyms || '').split('\n').map(s => s.trim()).filter(Boolean);
+  const gyms = gymList();
   if (draft.gym && !gyms.includes(draft.gym)) gyms.push(draft.gym);
   chipRow($('#sess'), SESSIONS, draft.label, v => { draft.label = v; renderChips(); refresh() });
   chipRow($('#gyms'), gyms.map(g => [g, g]), draft.gym, v => { draft.gym = v; renderChips(); refresh() });
@@ -525,9 +541,10 @@ function addGym(name){
   if (name === name.toLowerCase()) name = name.replace(/(^|\s)(\S)/g, (m, sp, c) => sp + c.toUpperCase());
   addingGym = false;
   if (name){
-    const list = (cfg.gyms || '').split('\n').map(x => x.trim()).filter(Boolean);
+    const list = gymList();
     const hit = list.find(x => x.toLowerCase() === name.toLowerCase());
-    if (!hit){ list.push(name); cfg.gyms = list.join('\n'); saveCfg(); $('#sGyms').value = cfg.gyms }
+    // with a vault list, the new place is added to it when the session is saved
+    if (!hit && !vaultGyms()){ list.push(name); cfg.gyms = list.join('\n'); saveCfg(); $('#sGyms').value = cfg.gyms }
     draft.gym = hit || name;
   }
   renderChips(); refresh();
@@ -635,6 +652,11 @@ async function save(){
         const r = placeEntry(cur || '', draft.date, draft.label, b, how !== 'new');
         if (r.exists){ conflict = true; throw Object.assign(new Error('exists'), {exists:true}) }
         files[path] = r.text;
+        if (draft.gym){
+          const gt = await get(gymsPath());
+          const ng = gt != null && withGym(gt, draft.gym);
+          if (ng) files[gymsPath()] = ng;
+        }
         if (isNew){
           const home = await get('Home.md');
           if (home != null && !home.includes('[[Training Log ' + year + ']]'))
@@ -820,6 +842,9 @@ $('#q').value = store.get('q', '');
 function fillSettings(){
   $('#sToken').value = cfg.token; $('#sOwner').value = cfg.owner; $('#sRepo').value = cfg.repo;
   $('#sBranch').value = cfg.branch; $('#sFolder').value = cfg.folder; $('#sGyms').value = cfg.gyms || ''; $('#sTerms').value = cfg.terms;
+  const vg = vaultGyms();
+  $('#gymsVault').hidden = !vg; $('#gymsLocal').hidden = !!vg;
+  if (vg) $('#gymsVault').textContent = 'Places (' + vg.join(', ') + ') come from ' + gymsPath() + ' in your vault, so every device shares them. Places you add with + New place are added there when you save the session.';
 }
 $('#setForm').onsubmit = async e => {
   e.preventDefault();

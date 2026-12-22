@@ -50,7 +50,13 @@ input:focus,textarea:focus,select:focus{border-color:var(--ink);outline:none}
 .chip{border:1.5px solid var(--line);background:var(--bg);border-radius:999px;padding:6px 14px;min-height:40px;font-weight:600;font-size:15px}
 .chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .chip.add{border-style:dashed;color:var(--mute)}
-.newg{display:flex;gap:6px;align-items:center}
+.newg{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.sugg{flex-basis:100%;display:flex;flex-wrap:wrap;gap:6px}
+.sugg:empty{display:none}
+.sugg button{border:0;background:var(--soft);border-radius:999px;padding:6px 14px;min-height:40px;font-size:15px;text-align:left}
+.sugg button[aria-selected=true]{background:var(--ink);color:var(--bg)}
+.sugg button small{color:var(--mute);margin-left:6px}
+.sugg button[aria-selected=true] small{color:inherit;opacity:.7}
 .newg input{width:13em;min-height:40px;padding:6px 14px;border-radius:999px}
 .grp{display:grid;gap:6px}
 .grp>span{font-size:14px;color:var(--mute);font-weight:600}
@@ -538,17 +544,54 @@ function renderChips(){
   // always offer a way to type a new place
   $('#gyms').insertAdjacentHTML('beforeend', addingGym
     ? '<span class="newg"><input type="text" id="newGym" placeholder="New place" aria-label="New place" autocomplete="off" enterkeyhint="done">' +
-      '<button type="button" class="chip" id="newGymOk">Add</button><button type="button" class="link" id="newGymX">Cancel</button></span>'
+      '<button type="button" class="chip" id="newGymOk">Add</button><button type="button" class="link" id="newGymX">Cancel</button>' +
+      '<div class="sugg" id="gymSugg" role="listbox" aria-label="Places you have trained"></div></span>'
     : '<button type="button" class="chip add" id="newGymBtn">+ New place</button>');
   if (addingGym){
     const inp = $('#newGym'); inp.focus();
     const done = () => addGym(inp.value);
     $('#newGymOk').onclick = done;
     $('#newGymX').onclick = () => { addingGym = false; renderChips() };
-    inp.onkeydown = e => { if (e.key === 'Enter'){ e.preventDefault(); done() } if (e.key === 'Escape'){ addingGym = false; renderChips() } };
+    // suggestions from every place in the training logs, most recent first
+    const box = $('#gymSugg'); let opts = [], si = -1;
+    const show = () => {
+      const q = inp.value.trim().toLowerCase();
+      opts = pastPlaces().filter(p => !q || p.name.toLowerCase().includes(q)).slice(0, 6);
+      if (si >= opts.length) si = opts.length - 1;
+      box.innerHTML = opts.map((p, i) => '<button type="button" role="option" data-i="' + i + '" aria-selected="' + (i === si) + '">' +
+        esc(p.name) + '<small>' + esc(fmtD(p.date, {month:'short', year:'numeric'})) + '</small></button>').join('');
+    };
+    box.onmousedown = e => e.preventDefault();       // keep the keyboard up
+    box.onclick = e => { const b = e.target.closest('[data-i]'); if (b) addGym(opts[+b.dataset.i].name) };
+    inp.oninput = () => { si = -1; show() };
+    inp.onkeydown = e => {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp'){ e.preventDefault(); if (opts.length){ si = (si + (e.key === 'ArrowDown' ? 1 : opts.length - 1 + (si < 0 ? 1 : 0))) % opts.length; show() } }
+      if (e.key === 'Enter'){ e.preventDefault(); si >= 0 && opts[si] ? addGym(opts[si].name) : done() }
+      if (e.key === 'Escape'){ addingGym = false; renderChips() }
+    };
+    show();
   } else $('#newGymBtn').onclick = () => { addingGym = true; renderChips() };
 }
 let addingGym = false;
+// places named at the start of past session notes ("Black Cat Jiu Jitsu. Open mat."), newest first
+function pastPlaces(){
+  const have = new Set(gymList().map(g => g.toLowerCase())), seen = new Map();
+  const NOT = /\b(rolls?|rounds?|class|classes|training|trained|feeling|felt|good|great|decent|bad|lots|small|early|morning|evening|fundamentals|promotions?|wrestling|open mat|positional|drilling|teaching|taught|signed|back|day|seminar|workshop)\b/i;
+  for (const e of logs()) for (const para of e.body.split(/\n\s*\n/)){
+    const t = para.trim();
+    if (!t || /^[-*\t+]/.test(t)) continue;
+    const m = t.match(/^((?:St\. )?[^.!?\n]{2,40})(?:[.!?\n]|$)/);
+    if (!m) continue;
+    let n = m[1].trim().replace(/^(visited|drop-?in at|open mat at|attended|visit to)\s+/i, '')
+      .replace(/\s+(drop[- ]?in|open mat|visit|no gi|gi|lunch class)$/i, '').trim();
+    const w = n.split(' ');
+    if (w.length > 5 || NOT.test(n) || /\d{1,2}(am|pm)\b/i.test(n)) continue;
+    if (!w.every((x, i) => /^[A-Z0-9@]/.test(x) || (i && /^(of|at|in|the|and|&|de|da|do)$/.test(x)))) continue;
+    const k = n.toLowerCase();
+    if (!have.has(k) && !seen.has(k)) seen.set(k, {name:n, date:e.date});
+  }
+  return [...seen.values()];
+}
 // a typed place is selected now and kept as a quick pick for next time
 function addGym(name){
   name = name.replace(/\s+/g, ' ').trim().replace(/\.+$/, '');

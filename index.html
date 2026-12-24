@@ -315,7 +315,7 @@ const cfg = Object.assign({owner:'', repo:'', branch:'main', folder:'Jiujitsu', 
 const saveCfg = () => store.set('cfg', cfg);
 const ready = () => !!(cfg.token && cfg.owner && cfg.repo);
 const SESSIONS = [['', 'One session'], ['morning', 'Morning'], ['evening', 'Evening']];
-const KINDS = ['Open mat', 'Drilling', 'Private', 'Competition', 'Taught'];
+const KINDS = ['Class', 'Open mat', 'Drilling', 'Private', 'Competition', 'Taught'];
 
 /* ---------- dates ---------- */
 const todayNY = () => new Intl.DateTimeFormat('en-CA', {timeZone:'America/New_York', year:'numeric', month:'2-digit', day:'2-digit'}).format(new Date());
